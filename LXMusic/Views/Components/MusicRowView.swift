@@ -15,6 +15,11 @@ struct MusicRowView: View {
     @Environment(PlayerController.self) private var player
     @Environment(LibraryStore.self) private var library
     @Environment(DislikeStore.self) private var dislikeStore
+    @Environment(FavoriteCacheStore.self) private var favoriteCache
+
+    private var cacheState: TrackCacheState {
+        favoriteCache.state(for: track.id)
+    }
 
     private var isCurrentTrack: Bool {
         player.currentTrack?.id == track.id
@@ -64,6 +69,8 @@ struct MusicRowView: View {
                             )
                     }
 
+                    cacheStatusBadge
+
                     Text(subtitleText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -110,6 +117,32 @@ struct MusicRowView: View {
         }
     }
 
+    @ViewBuilder
+    private var cacheStatusBadge: some View {
+        switch cacheState {
+        case .cached:
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.green)
+        case .downloading(let progress):
+            Text("\(Int(progress * 100))%")
+                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                .foregroundStyle(accentColor)
+        case .queued:
+            Image(systemName: "clock")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+        case .failed:
+            if library.isLoved(track) {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            }
+        case .notCached:
+            EmptyView()
+        }
+    }
+
     private var subtitleText: String {
         if track.meta.albumName.isEmpty {
             return track.singer
@@ -144,6 +177,22 @@ struct MusicRowView: View {
             env.trackPendingAddToPlaylist = [track]
         } label: {
             Label("添加到歌单...", systemImage: "text.badge.plus")
+        }
+
+        if cacheState.isCached {
+            Button {
+                favoriteCache.removeCache(for: track.id)
+                env.showToast("已删除「\(track.name)」的本地缓存")
+            } label: {
+                Label("删除本地缓存", systemImage: "trash.circle")
+            }
+        } else if library.isLoved(track) && !cacheState.isInFlight {
+            Button {
+                favoriteCache.enqueue(track, force: true)
+                env.showToast("开始缓存「\(track.name)」")
+            } label: {
+                Label("缓存到本地", systemImage: "arrow.down.circle")
+            }
         }
 
         Button {

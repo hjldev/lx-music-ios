@@ -26,6 +26,7 @@ struct MyListsView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(LibraryStore.self) private var library
     @Environment(DislikeStore.self) private var dislikeStore
+    @Environment(FavoriteCacheStore.self) private var favoriteCache
     @Environment(PlayerController.self) private var player
 
     @State private var showCreateAlert = false
@@ -52,11 +53,13 @@ struct MyListsView: View {
                     }
 
                     NavigationLink(value: library.loveList.id) {
+                        let cachedCount = favoriteCache.cachedCount(in: library.loveList.list)
                         playlistRow(
                             title: library.loveList.displayName,
                             count: library.loveList.list.count,
                             icon: "heart.fill",
-                            iconColor: .red
+                            iconColor: .red,
+                            extraCaption: cachedCount > 0 ? "已缓存 \(cachedCount) 首" : nil
                         )
                     }
 
@@ -219,7 +222,14 @@ struct MyListsView: View {
         }
     }
 
-    private func playlistRow(title: String, count: Int, icon: String, iconColor: Color, subtitleTag: String? = nil) -> some View {
+    private func playlistRow(
+        title: String,
+        count: Int,
+        icon: String,
+        iconColor: Color,
+        subtitleTag: String? = nil,
+        extraCaption: String? = nil
+    ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.body)
@@ -234,6 +244,11 @@ struct MyListsView: View {
                     Text("\(count) 首歌曲")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if let extraCaption {
+                        Text("· \(extraCaption)")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
                     if let tag = subtitleTag {
                         Text("关联 \(tag)")
                             .font(.system(size: 10, weight: .medium))

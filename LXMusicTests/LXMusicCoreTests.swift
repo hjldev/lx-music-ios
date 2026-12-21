@@ -470,4 +470,98 @@ final class LXMusicCoreTests: XCTestCase {
         XCTAssertFalse(player.isLoading)
         XCTAssertEqual(player.errorMessage, "连续 3 首歌曲播放失败，已停止播放")
     }
+
+    // MARK: - 9. Favorite Offline Cache Store & Offline Playback Resolution
+
+    @MainActor
+    func testFavoriteCacheStorePersistenceAndOfflinePlayback() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LXFavoriteCacheTest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let settingsStore = SettingsStore()
+        let libraryStore = LibraryStore()
+        let dislikeStore = DislikeStore()
+        let userApiStore = UserApiStore(settingsStore: settingsStore)
+        userApiStore.activate(scriptId: nil)
+
+        // Verify audio extension inference across MIME, URL path, and quality fallback
+        XCTAssertEqual(
+            FavoriteCacheStore.inferAudioExtension(url: URL(string: "https://cdn.example.com/a")!, mimeType: "audio/flac", quality: .k128),
+            "flac"
+        )
+        XCTAssertEqual(
+            FavoriteCacheStore.inferAudioExtension(url: URL(string: "https://cdn.example.com/track.m4a?sig=1")!, mimeType: nil, quality: .k320),
+            "m4a"
+        )
+        XCTAssertEqual(
+            FavoriteCacheStore.inferAudioExtension(url: URL(string: "https://cdn.example.com/stream")!, mimeType: nil, quality: .flac24bit),
+            "flac"
+        )
+
+        let cacheStore = FavoriteCacheStore(
+            settingsStore: settingsStore,
+            userApiStore: userApiStore,
+            baseDirectory: tempRoot
+        )
+
+        let track = MusicInfo(
+            id: "kw_offline_999",
+            name: "离线测试曲",
+            singer: "测试歌手",
+            source: .kw,
+            interval: "03:30",
+            meta: MusicMeta(songId: "999", albumName: "离线专辑")
+        )
+
+        let dummyAudioTemp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dummy_\(UUID().uuidString).mp3")
+        let dummyAudioData = Data(repeating: 0xAA, count: 8192)
+        try dummyAudioData.write(to: dummyAudioTemp)
+
+        let coverData = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        let lyric = LyricInfo(lyric: "[00:01.000]离线歌词第一句", tlyric: "[00:01.000]Offline lyric line 1")
+
+        let record = try cacheStore.storeDownloadedFiles(
+            musicId: track.id,
+            audioTempURL: dummyAudioTemp,
+            audioExtension: "mp3",
+            quality: .k320,
+            coverData: coverData,
+            lyricInfo: lyric
+        )
+        XCTAssertEqual(record.quality, .k320)
+        XCTAssertEqual(record.fileSize, 8192)
+        XCTAssertTrue(cacheStore.isCached(track.id))
+        XCTAssertNotNil(cacheStore.cachedAudioURL(for: track.id))
+        XCTAssertNotNil(cacheStore.cachedCoverURL(for: track.id))
+        XCTAssertEqual(cacheStore.cachedLyric(for: track.id)?.lyric, lyric.lyric)
+
+        // Reload a fresh instance from the same directory to verify index persistence
+        let reloadedStore = FavoriteCacheStore(
+            settingsStore: settingsStore,
+            userApiStore: userApiStore,
+            baseDirectory: tempRoot
+        )
+        XCTAssertEqual(reloadedStore.cachedCount, 1)
+        XCTAssertTrue(reloadedStore.isCached(track.id))
+
+        // PlayerController must resolve the local file:// URL even with NO active custom source!
+        let player = PlayerController(
+            settingsStore: settingsStore,
+            libraryStore: libraryStore,
+            dislikeStore: dislikeStore,
+            userApiStore: userApiStore,
+            favoriteCache: reloadedStore
+        )
+        let resolved = try await player.resolvePlayURL(for: track, isRefresh: false)
+        XCTAssertTrue(resolved.url.hasPrefix("file://"))
+        XCTAssertEqual(resolved.quality, .k320)
+
+        // Removing cache must delete files and update index
+        reloadedStore.removeCache(for: track.id)
+        XCTAssertFalse(reloadedStore.isCached(track.id))
+        XCTAssertEqual(reloadedStore.cachedCount, 0)
+        XCTAssertEqual(reloadedStore.totalCachedSizeBytes, 0)
+    }
 }

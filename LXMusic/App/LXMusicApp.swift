@@ -12,6 +12,7 @@ struct LXMusicApp: App {
                 .environment(env.libraryStore)
                 .environment(env.dislikeStore)
                 .environment(env.userApiStore)
+                .environment(env.favoriteCache)
                 .environment(env.player)
         }
     }

@@ -12,6 +12,11 @@ final class LibraryStore {
     private(set) var tempList: UserPlaylist
     private(set) var searchHistory: [String]
 
+    // Callbacks wired by AppEnvironment for favorite offline caching
+    var onLoveTracksAdded: (([MusicInfo]) -> Void)?
+    var onLoveTracksRemoved: ((Set<String>) -> Void)?
+    var onLoveListReplaced: (([MusicInfo]) -> Void)?
+
     /// All persistent visible lists (`default`, `love`, then user playlists).
     var allVisibleLists: [UserPlaylist] {
         [defaultList, loveList] + userLists
@@ -60,12 +65,14 @@ final class LibraryStore {
     @discardableResult
     func toggleLove(_ musicInfo: MusicInfo) -> Bool {
         if let idx = loveList.list.firstIndex(where: { $0.id == musicInfo.id }) {
-            loveList.list.remove(at: idx)
+            let removed = loveList.list.remove(at: idx)
             persistPlaylists()
+            onLoveTracksRemoved?([removed.id])
             return false
         } else {
             loveList.list.insert(musicInfo, at: 0)
             persistPlaylists()
+            onLoveTracksAdded?([musicInfo])
             return true
         }
     }
@@ -114,14 +121,19 @@ final class LibraryStore {
     // MARK: - Track Mutations
 
     func addTracks(_ tracks: [MusicInfo], to listId: String, atTop: Bool = false) {
+        var addedFresh: [MusicInfo] = []
         mutateList(id: listId) { list in
             let existingIds = Set(list.map(\.id))
             let fresh = tracks.filter { !existingIds.contains($0.id) }
+            addedFresh = fresh
             if atTop {
                 list.insert(contentsOf: fresh, at: 0)
             } else {
                 list.append(contentsOf: fresh)
             }
+        }
+        if listId == BuiltInListID.love && !addedFresh.isEmpty {
+            onLoveTracksAdded?(addedFresh)
         }
     }
 
@@ -129,11 +141,21 @@ final class LibraryStore {
         mutateList(id: listId) { list in
             list.removeAll { ids.contains($0.id) }
         }
+        if listId == BuiltInListID.love && !ids.isEmpty {
+            onLoveTracksRemoved?(ids)
+        }
     }
 
     func removeTracks(at offsets: IndexSet, from listId: String) {
+        var removedIds = Set<String>()
         mutateList(id: listId) { list in
+            for idx in offsets where idx >= 0 && idx < list.count {
+                removedIds.insert(list[idx].id)
+            }
             list.remove(atOffsets: offsets)
+        }
+        if listId == BuiltInListID.love && !removedIds.isEmpty {
+            onLoveTracksRemoved?(removedIds)
         }
     }
 
@@ -144,14 +166,23 @@ final class LibraryStore {
     }
 
     func clearTracks(in listId: String) {
+        var removedIds = Set<String>()
         mutateList(id: listId) { list in
+            removedIds = Set(list.map(\.id))
             list.removeAll()
+        }
+        if listId == BuiltInListID.love && !removedIds.isEmpty {
+            onLoveTracksRemoved?(removedIds)
         }
     }
 
     func overwriteTracks(_ tracks: [MusicInfo], in listId: String) {
+        let deduped = LXMCBackupCodec.deduplicateSongs(tracks)
         mutateList(id: listId) { list in
-            list = LXMCBackupCodec.deduplicateSongs(tracks)
+            list = deduped
+        }
+        if listId == BuiltInListID.love {
+            onLoveListReplaced?(deduped)
         }
     }
 
@@ -250,12 +281,14 @@ final class LibraryStore {
         let result = try LXMCBackupCodec.importBackupData(data)
         var importedCount = 0
 
+        var loveReplaced = false
         for incoming in result.playlists {
             importedCount += incoming.list.count
             if incoming.id == BuiltInListID.default {
                 defaultList.list = incoming.list
             } else if incoming.id == BuiltInListID.love {
                 loveList.list = incoming.list
+                loveReplaced = true
             } else if let idx = userLists.firstIndex(where: { $0.id == incoming.id }) {
                 userLists[idx].list = incoming.list
             } else {
@@ -267,6 +300,9 @@ final class LibraryStore {
             }
         }
         persistPlaylists()
+        if loveReplaced {
+            onLoveListReplaced?(loveList.list)
+        }
         return importedCount
     }
 

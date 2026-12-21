@@ -77,4 +77,7 @@ struct AppSettings: Codable, Equatable, Sendable {
 
     // Custom Source
     var activeUserApiId: String? = nil
+
+    // Offline Cache
+    var autoCacheLovedTracks: Bool = true
 }

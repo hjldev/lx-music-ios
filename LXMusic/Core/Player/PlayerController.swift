@@ -77,6 +77,7 @@ final class PlayerController {
     private unowned let libraryStore: LibraryStore
     private unowned let dislikeStore: DislikeStore
     private unowned let userApiStore: UserApiStore
+    private weak var favoriteCache: FavoriteCacheStore?
 
     private var playSessionToken = UUID()
     private var playTask: Task<Void, Never>?
@@ -95,6 +96,7 @@ final class PlayerController {
         libraryStore: LibraryStore,
         dislikeStore: DislikeStore,
         userApiStore: UserApiStore,
+        favoriteCache: FavoriteCacheStore? = nil,
         crossSourceMatcher: CrossSourceMatcher = .shared,
         autoSkipDelayNanoseconds: UInt64 = 3_500_000_000
     ) {
@@ -102,6 +104,7 @@ final class PlayerController {
         self.libraryStore = libraryStore
         self.dislikeStore = dislikeStore
         self.userApiStore = userApiStore
+        self.favoriteCache = favoriteCache
         self.crossSourceMatcher = crossSourceMatcher
         self.autoSkipDelayNanoseconds = autoSkipDelayNanoseconds
 
@@ -659,6 +662,17 @@ final class PlayerController {
         allowToggleSource: Bool = true,
         sessionToken: UUID? = nil
     ) async throws -> ResolvedPlayURL {
+        // 0. Play directly from offline favorite cache when available (works offline without custom source)
+        if !isRefresh, let localAudioURL = favoriteCache?.cachedAudioURL(for: track.id) {
+            let quality = favoriteCache?.cachedQuality(for: track.id) ?? settingsStore.settings.playQuality
+            return ResolvedPlayURL(
+                url: localAudioURL.absoluteString,
+                quality: quality,
+                actualSource: track.source,
+                matchedTrack: track
+            )
+        }
+
         guard userApiStore.activeScript != nil else {
             throw MusicSDKError.noActiveCustomSource
         }
@@ -776,6 +790,13 @@ final class PlayerController {
 
     private func loadCoverArt(for track: MusicInfo, sessionToken: UUID, skip: Bool = false) async {
         if skip { return }
+        if let localCover = favoriteCache?.cachedCoverURL(for: track.id) {
+            if playSessionToken == sessionToken {
+                currentPicUrl = localCover.absoluteString
+                syncNowPlayingInfo(force: true)
+            }
+            return
+        }
         if let pic = track.meta.picUrl, !pic.isEmpty {
             if playSessionToken == sessionToken {
                 currentPicUrl = pic
@@ -794,6 +815,11 @@ final class PlayerController {
 
     private func loadLyrics(for track: MusicInfo, sessionToken: UUID, skip: Bool = false) async {
         if skip { return }
+        if let cachedFavoriteLyric = favoriteCache?.cachedLyric(for: track.id) {
+            guard playSessionToken == sessionToken else { return }
+            applyLyricInfo(cachedFavoriteLyric)
+            return
+        }
         if let cached = PersistenceStore.shared.getCachedLyric(musicId: track.id, source: track.source) {
             guard playSessionToken == sessionToken else { return }
             applyLyricInfo(cached)

@@ -10,9 +10,11 @@ struct SettingsView: View {
     @Environment(UserApiStore.self) private var userApiStore
     @Environment(LibraryStore.self) private var library
     @Environment(DislikeStore.self) private var dislikeStore
+    @Environment(FavoriteCacheStore.self) private var favoriteCache
     @Environment(PlayerController.self) private var player
 
     @State private var showClearCacheConfirm = false
+    @State private var showClearFavoriteCacheConfirm = false
     @State private var showBackupImporter = false
     @State private var showBackupExporter = false
     @State private var exportDoc: LXMCExportDocument?
@@ -144,11 +146,32 @@ struct SettingsView: View {
                         Label("导出全部歌单备份 (.lxmc)", systemImage: "square.and.arrow.up")
                     }
 
+                    Toggle("收藏歌曲自动离线缓存", isOn: $bindableSettings.settings.autoCacheLovedTracks)
+                        .onChange(of: settingsStore.settings.autoCacheLovedTracks) { _, enabled in
+                            if enabled {
+                                favoriteCache.enqueueAll(library.loveList.list)
+                            } else {
+                                favoriteCache.cancelAllPending()
+                            }
+                        }
+
+                    Button(role: .destructive) {
+                        showClearFavoriteCacheConfirm = true
+                    } label: {
+                        HStack {
+                            Text("清理收藏离线缓存（\(favoriteCache.cachedCount) 首）")
+                            Spacer()
+                            Text(favoriteCache.formattedTotalSize)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(favoriteCache.cachedCount == 0 && !favoriteCache.isDownloadingAny)
+
                     Button(role: .destructive) {
                         showClearCacheConfirm = true
                     } label: {
                         HStack {
-                            Text("清理缓存（歌词/封面/播放链接）")
+                            Text("清理临时缓存（歌词/封面/播放链接）")
                             Spacer()
                             Text(settingsStore.cacheSizeText)
                                 .foregroundStyle(.secondary)
@@ -185,10 +208,17 @@ struct SettingsView: View {
             .onAppear {
                 settingsStore.refreshCacheSize()
             }
-            .confirmationDialog("确认清理全部歌词、图片及链接缓存？", isPresented: $showClearCacheConfirm, titleVisibility: .visible) {
+            .confirmationDialog("确认清理全部歌词、图片及链接临时缓存？", isPresented: $showClearCacheConfirm, titleVisibility: .visible) {
                 Button("立即清理", role: .destructive) {
                     settingsStore.clearCache()
-                    env.showToast("缓存已清理")
+                    env.showToast("临时缓存已清理")
+                }
+                Button("取消", role: .cancel) {}
+            }
+            .confirmationDialog("确认清理全部收藏歌曲的本地离线缓存？", isPresented: $showClearFavoriteCacheConfirm, titleVisibility: .visible) {
+                Button("立即清理", role: .destructive) {
+                    favoriteCache.clearAllCaches()
+                    env.showToast("收藏离线缓存已清理")
                 }
                 Button("取消", role: .cancel) {}
             }

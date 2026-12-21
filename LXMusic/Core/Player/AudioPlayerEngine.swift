@@ -144,8 +144,13 @@ final class AudioPlayerEngine: NSObject {
         cleanupCurrentItem()
         configureAudioSession()
 
-        let headers = ["User-Agent": HTTPClient.defaultUserAgent]
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let asset: AVURLAsset
+        if url.isFileURL {
+            asset = AVURLAsset(url: url)
+        } else {
+            let headers = ["User-Agent": HTTPClient.defaultUserAgent]
+            asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        }
         let item = AVPlayerItem(asset: asset)
         currentPlaybackRate = Float(playbackRate)
 
@@ -294,7 +299,17 @@ final class AudioPlayerEngine: NSObject {
         ]
 
         // Artwork handling: dynamic lyric poster or regular cover art
-        let baseImage = picUrl.flatMap { artworkCache[$0] }
+        var baseImage = picUrl.flatMap { artworkCache[$0] }
+        if baseImage == nil, let picUrl, !picUrl.isEmpty, let url = URL(string: picUrl) {
+            if url.isFileURL, let localImg = UIImage(contentsOfFile: url.path) {
+                if artworkCache.count > 20 { artworkCache.removeAll() }
+                artworkCache[picUrl] = localImg
+                baseImage = localImg
+            } else {
+                loadArtworkForNowPlaying(url: url, cacheKey: picUrl)
+            }
+        }
+
         if enableLockScreenLyric && mode != .titleOnly && hasLyric {
             let lyricArtwork = LockScreenLyricArtworkRenderer.shared.render(
                 trackId: track.id,
@@ -310,8 +325,6 @@ final class AudioPlayerEngine: NSObject {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: lyricArtwork.size) { _ in lyricArtwork }
         } else if let baseImage {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: baseImage.size) { _ in baseImage }
-        } else if let picUrl, !picUrl.isEmpty, let url = URL(string: picUrl) {
-            loadArtworkForNowPlaying(url: url, cacheKey: picUrl)
         }
 
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info

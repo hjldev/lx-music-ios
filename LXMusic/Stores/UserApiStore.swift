@@ -9,6 +9,7 @@ final class UserApiStore {
     private(set) var activeScriptId: String?
     private(set) var runtimeStatus: UserApiRuntimeStatus = .idle
     var pendingUpdateAlert: UserApiUpdateAlert?
+    var onInitialized: (() -> Void)?
 
     private let engine = UserApiEngine()
     private unowned let settingsStore: SettingsStore
@@ -25,7 +26,12 @@ final class UserApiStore {
 
         engine.onStatusChange = { [weak self] status in
             Task { @MainActor in
-                self?.runtimeStatus = status
+                guard let self else { return }
+                let wasInitialized = self.runtimeStatus.isInitialized
+                self.runtimeStatus = status
+                if status.isInitialized && !wasInitialized {
+                    self.onInitialized?()
+                }
             }
         }
         engine.onUpdateAlert = { [weak self] alert in

@@ -64,6 +64,16 @@ struct CachedAsyncImage: View {
         if failedURL == urlString { return }
 
         guard let url = URL(string: urlString) else { return }
+        if url.isFileURL {
+            if let image = UIImage(contentsOfFile: url.path) {
+                ImageMemoryCache.shared.setImage(image, for: urlString)
+                loadedImage = image
+            } else {
+                failedURL = urlString
+            }
+            return
+        }
+
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue(HTTPClient.defaultUserAgent, forHTTPHeaderField: "User-Agent")
 

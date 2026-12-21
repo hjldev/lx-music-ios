@@ -10,12 +10,19 @@ struct PlaylistDetailView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(LibraryStore.self) private var library
     @Environment(PlayerController.self) private var player
+    @Environment(FavoriteCacheStore.self) private var favoriteCache
+    @Environment(UserApiStore.self) private var userApiStore
 
     @State private var filterText = ""
     @State private var isSyncing = false
     @State private var showClearConfirm = false
+    @State private var showClearCacheConfirm = false
     @State private var showExporter = false
     @State private var exportDoc: LXMCExportDocument?
+
+    private var isLoveList: Bool {
+        listId == BuiltInListID.love
+    }
 
     private var playlist: UserPlaylist? {
         library.playlist(for: listId)
@@ -75,6 +82,11 @@ struct PlaylistDetailView: View {
                             }
                         }
                         .listRowSeparator(.hidden)
+
+                        if isLoveList {
+                            favoriteCacheBanner(tracks: allTracks)
+                                .listRowSeparator(.hidden)
+                        }
                     }
 
                     Section {
@@ -131,6 +143,13 @@ struct PlaylistDetailView: View {
                         } label: {
                             Label("导出此歌单 (.lxmc)", systemImage: "square.and.arrow.up")
                         }
+                        if isLoveList && favoriteCache.cachedCount > 0 {
+                            Button(role: .destructive) {
+                                showClearCacheConfirm = true
+                            } label: {
+                                Label("清空收藏缓存（\(favoriteCache.formattedTotalSize)）", systemImage: "internaldrive")
+                            }
+                        }
                         Button(role: .destructive) {
                             showClearConfirm = true
                         } label: {
@@ -149,6 +168,13 @@ struct PlaylistDetailView: View {
             }
             Button("取消", role: .cancel) {}
         }
+        .confirmationDialog("确认清空全部收藏歌曲的本地离线缓存？", isPresented: $showClearCacheConfirm, titleVisibility: .visible) {
+            Button("清空缓存", role: .destructive) {
+                favoriteCache.clearAllCaches()
+                env.showToast("已清空收藏离线缓存")
+            }
+            Button("取消", role: .cancel) {}
+        }
         .fileExporter(
             isPresented: $showExporter,
             document: exportDoc,
@@ -159,6 +185,58 @@ struct PlaylistDetailView: View {
                 env.showToast("歌单已导出")
             }
         }
+    }
+
+    @ViewBuilder
+    private func favoriteCacheBanner(tracks: [MusicInfo]) -> some View {
+        let cachedInList = favoriteCache.cachedCount(in: tracks)
+        let uncachedCount = max(0, tracks.count - cachedInList)
+
+        HStack(spacing: 10) {
+            Image(systemName: favoriteCache.isDownloadingAny ? "arrow.down.circle" : "checkmark.icloud")
+                .font(.body)
+                .foregroundStyle(cachedInList == tracks.count && !tracks.isEmpty ? .green : accentColor)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("离线缓存：\(cachedInList) / \(tracks.count) 首")
+                    .font(.caption.weight(.semibold))
+                Text(
+                    favoriteCache.isDownloadingAny
+                        ? "正在后台缓存（剩余 \(favoriteCache.activeDownloadCount) 首）· 已占用 \(favoriteCache.formattedTotalSize)"
+                        : "已占用 \(favoriteCache.formattedTotalSize)"
+                )
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if favoriteCache.isDownloadingAny {
+                Button("停止") {
+                    favoriteCache.cancelAllPending()
+                    env.showToast("已停止缓存队列")
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if uncachedCount > 0 {
+                Button("缓存全部") {
+                    guard userApiStore.activeScript != nil && userApiStore.runtimeStatus.isInitialized else {
+                        env.showToast("请先在「设置 -> 自定义音源」配置并启用音源")
+                        return
+                    }
+                    favoriteCache.enqueueAll(tracks)
+                    env.showToast("开始缓存 \(uncachedCount) 首未缓存歌曲")
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .tint(accentColor)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func syncOnline() async {
